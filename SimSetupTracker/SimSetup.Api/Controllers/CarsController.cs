@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using SimSetup.Api.Data;
+using SimSetup.Shared.DTOs;
 using SimSetup.Shared.Models;
 
 namespace SimSetup.Api.Controllers;
@@ -8,133 +9,110 @@ namespace SimSetup.Api.Controllers;
 [ApiController]
 [Route("api/[controller]")]
 [Produces("application/json")]
-public class CarsController : ControllerBase
+public class CarsController(AppDbContext context, ILogger<CarsController> logger) : ControllerBase
 {
-    private readonly AppDbContext _context;
-    private readonly ILogger<CarsController> _logger;
-
-    public CarsController(AppDbContext context, ILogger<CarsController> logger)
-    {
-        _context = context;
-        _logger = logger;
-    }
-
-    /// <summary>
-    /// Pobiera listę wszystkich dostępnych samochodów.
-    /// </summary>
     [HttpGet]
-    [ProducesResponseType(StatusCodes.Status200OK)]
-    public async Task<ActionResult<IEnumerable<Car>>> GetCars()
+    [ProducesResponseType(typeof(IEnumerable<CarDto>), StatusCodes.Status200OK)]
+    public async Task<ActionResult<IEnumerable<CarDto>>> GetCars()
     {
-        return await _context.Cars
+        var cars = await context.Cars
             .AsNoTracking()
+            .Select(c => new CarDto
+            {
+                Id = c.Id,
+                Brand = c.Brand,
+                Model = c.Model,
+                Year = c.Year
+            })
             .ToListAsync();
+
+        return Ok(cars);
     }
 
-    /// <summary>
-    /// Pobiera szczegóły samochodu na podstawie podanego ID.
-    /// </summary>
     [HttpGet("{id:int}")]
-    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(CarDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public async Task<ActionResult<Car>> GetCar(int id)
+    public async Task<ActionResult<CarDto>> GetCar(int id)
     {
-        var car = await _context.Cars
-            .Include(c => c.Setups)
-            .FirstOrDefaultAsync(c => c.Id == id);
+        var car = await context.Cars
+            .AsNoTracking()
+            .Where(c => c.Id == id)
+            .Select(c => new CarDto
+            {
+                Id = c.Id,
+                Brand = c.Brand,
+                Model = c.Model,
+                Year = c.Year
+            })
+            .FirstOrDefaultAsync();
 
         if (car == null)
         {
-            _logger.LogWarning("Samochód o Id {CarId} nie został znaleziony.", id);
-            return NotFound(new { message = $"Samochód o ID {id} nie istnieje." });
+            logger.LogWarning("Car with ID {CarId} not found.", id);
+            return NotFound(new { message = $"Car with ID {id} was not found." });
         }
 
         return Ok(car);
     }
 
-    /// <summary>
-    /// Dodaje nowy samochód do bazy danych.
-    /// </summary>
     [HttpPost]
-    [ProducesResponseType(StatusCodes.Status201Created)]
+    [ProducesResponseType(typeof(CarDto), StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    public async Task<ActionResult<Car>> CreateCar([FromBody] Car car)
+    public async Task<ActionResult<CarDto>> CreateCar([FromBody] CarCreateDto dto)
     {
         if (!ModelState.IsValid)
-        {
             return BadRequest(ModelState);
-        }
 
-        _context.Cars.Add(car);
-        await _context.SaveChangesAsync();
+        var car = new Car(dto.Brand, dto.Model, dto.Year);
+        context.Cars.Add(car);
+        await context.SaveChangesAsync();
 
-        _logger.LogInformation("Dodano nowy samochód: {Brand} {Model} (ID: {CarId})", car.Brand, car.Model, car.Id);
+        logger.LogInformation("Car created: {Brand} {Model} (ID: {CarId})", car.Brand, car.Model, car.Id);
 
-        return CreatedAtAction(nameof(GetCar), new { id = car.Id }, car);
+        var resultDto = new CarDto
+        {
+            Id = car.Id,
+            Brand = car.Brand,
+            Model = car.Model,
+            Year = car.Year
+        };
+
+        return CreatedAtAction(nameof(GetCar), new { id = car.Id }, resultDto);
     }
 
-    /// <summary>
-    /// Aktualizuje dane istniejącego samochodu.
-    /// </summary>
     [HttpPut("{id:int}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public async Task<IActionResult> UpdateCar(int id, [FromBody] Car car)
+    public async Task<IActionResult> UpdateCar(int id, [FromBody] CarCreateDto dto)
     {
-        if (id != car.Id)
-        {
-            return BadRequest(new { message = "Identyfikator w ścieżce nie zgadza się z ID obiektu." });
-        }
-
         if (!ModelState.IsValid)
-        {
             return BadRequest(ModelState);
-        }
 
-        _context.Entry(car).State = EntityState.Modified;
+        var car = await context.Cars.FindAsync(id);
+        if (car == null)
+            return NotFound(new { message = $"Car with ID {id} was not found." });
 
-        try
-        {
-            await _context.SaveChangesAsync();
-            _logger.LogInformation("Zaktualizowano samochód o ID: {CarId}", id);
-        }
-        catch (DbUpdateConcurrencyException)
-        {
-            if (!await CarExistsAsync(id))
-            {
-                return NotFound(new { message = $"Samochód o ID {id} nie został odnaleziony." });
-            }
-            throw;
-        }
+        car.UpdateDetails(dto.Brand, dto.Model, dto.Year);
+        await context.SaveChangesAsync();
 
+        logger.LogInformation("Car updated: ID {CarId}", id);
         return NoContent();
     }
 
-    /// <summary>
-    /// Usuwa samochód z bazy danych wraz z powiązanymi konfiguracjami (kaskadowo).
-    /// </summary>
     [HttpDelete("{id:int}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> DeleteCar(int id)
     {
-        var car = await _context.Cars.FindAsync(id);
+        var car = await context.Cars.FindAsync(id);
         if (car == null)
-        {
-            return NotFound(new { message = $"Samochód o ID {id} nie został odnaleziony." });
-        }
+            return NotFound(new { message = $"Car with ID {id} was not found." });
 
-        _context.Cars.Remove(car);
-        await _context.SaveChangesAsync();
+        context.Cars.Remove(car);
+        await context.SaveChangesAsync();
 
-        _logger.LogInformation("Usunięto samochód o ID: {CarId}", id);
-
+        logger.LogInformation("Car deleted: ID {CarId}", id);
         return NoContent();
-    }
-
-    private async Task<bool> CarExistsAsync(int id)
-    {
-        return await _context.Cars.AnyAsync(e => e.Id == id);
     }
 }

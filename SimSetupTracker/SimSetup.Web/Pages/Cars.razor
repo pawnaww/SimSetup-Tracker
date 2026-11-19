@@ -1,0 +1,102 @@
+@page "/cars"
+@using System.Net.Http.Json
+@using SimSetup.Shared.DTOs
+@inject HttpClient Http
+
+<PageTitle>Garage - Cars</PageTitle>
+
+<div class="container mt-4">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <div>
+            <h2 class="fw-bold mb-1">Garage Fleet</h2>
+            <p class="text-muted">Available cars registered for telemetry and setup optimization.</p>
+        </div>
+        <button class="btn btn-outline-primary" @onclick="LoadCarsAsync" disabled="@_isLoading">
+            <span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true" hidden="@(!_isLoading)"></span>
+            Refresh List
+        </button>
+    </div>
+
+    @if (_errorMessage != null)
+    {
+        <div class="alert alert-danger d-flex align-items-center" role="alert">
+            <div>@_errorMessage</div>
+        </div>
+    }
+
+    @if (_isLoading)
+    {
+        <div class="text-center py-5">
+            <div class="spinner-border text-primary" style="width: 3rem; height: 3rem;" role="status">
+                <span class="visually-hidden">Loading cars...</span>
+            </div>
+            <p class="mt-2 text-muted">Querying telemetry service...</p>
+        </div>
+    }
+    else if (_cars == null || _cars.Count == 0)
+    {
+        <div class="card p-5 text-center">
+            <p class="text-secondary mb-0">No cars found in database. Seed or create cars in the API.</p>
+        </div>
+    }
+    else
+    {
+        <div class="card shadow-sm border-0">
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <thead class="table-dark">
+                        <tr>
+                            <th scope="col" style="width: 80px;">ID</th>
+                            <th scope="col">Brand</th>
+                            <th scope="col">Model</th>
+                            <th scope="col">Year</th>
+                            <th scope="col">Display Specification</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var car in _cars)
+                        {
+                            <tr>
+                                <td><span class="badge bg-secondary">#@car.Id</span></td>
+                                <td class="fw-semibold">@car.Brand</td>
+                                <td>@car.Model</td>
+                                <td><span class="badge bg-light text-dark border">@car.Year</span></td>
+                                <td class="text-primary fw-bold">@car.DisplayName</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    private List<CarDto>? _cars;
+    private bool _isLoading = true;
+    private string? _errorMessage;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadCarsAsync();
+    }
+
+    private async Task LoadCarsAsync()
+    {
+        _isLoading = true;
+        _errorMessage = null;
+
+        try
+        {
+            _cars = await Http.GetFromJsonAsync<List<CarDto>>("api/cars");
+        }
+        catch (Exception ex)
+        {
+            _errorMessage = $"Failed to communicate with API: {ex.Message}";
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
+}

@@ -1,0 +1,205 @@
+@page "/compare"
+@using System.Net.Http.Json
+@using SimSetup.Shared.DTOs
+@inject HttpClient Http
+
+<PageTitle>Telemetry & Setup Comparison</PageTitle>
+
+<div class="container mt-4">
+    <div class="mb-4">
+        <h2 class="fw-bold mb-1">Setup Comparison & Delta Analysis</h2>
+        <p class="text-muted">Filter setups by vehicle and circuit to inspect geometry, aerodynamics, and lap time deltas.</p>
+    </div>
+
+    @if (_errorMessage != null)
+    {
+        <div class="alert alert-danger" role="alert">
+            @_errorMessage
+        </div>
+    }
+
+    <!-- Selector Bar -->
+    <div class="card shadow-sm border-0 mb-4 bg-light">
+        <div class="card-body">
+            <div class="row g-3 align-items-end">
+                <div class="col-md-5">
+                    <label class="form-label fw-semibold">Select Car</label>
+                    <select class="form-select" @bind="_selectedCarId">
+                        <option value="0">-- Choose Car --</option>
+                        @if (_cars != null)
+                        {
+                            @foreach (var car in _cars)
+                            {
+                                <option value="@car.Id">@car.DisplayName</option>
+                            }
+                        }
+                    </select>
+                </div>
+                <div class="col-md-5">
+                    <label class="form-label fw-semibold">Select Track</label>
+                    <select class="form-select" @bind="_selectedTrackId">
+                        <option value="0">-- Choose Track --</option>
+                        @if (_tracks != null)
+                        {
+                            @foreach (var track in _tracks)
+                            {
+                                <option value="@track.Id">@track.DisplayName</option>
+                            }
+                        }
+                    </select>
+                </div>
+                <div class="col-md-2 d-grid">
+                    <button class="btn btn-primary" 
+                            @onclick="CompareSetupsAsync" 
+                            disabled="@(_selectedCarId == 0 || _selectedTrackId == 0 || _isComparing)">
+                        <span class="spinner-border spinner-border-sm me-1" role="status" hidden="@(!_isComparing)"></span>
+                        Compare
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Results Section -->
+    @if (_isComparing)
+    {
+        <div class="text-center py-5">
+            <div class="spinner-border text-primary" role="status"></div>
+            <p class="mt-2 text-muted">Calculating lap deltas...</p>
+        </div>
+    }
+    else if (_hasQueried && (_setups == null || _setups.Count == 0))
+    {
+        <div class="alert alert-info text-center py-4" role="alert">
+            <h5 class="fw-bold">No setups recorded</h5>
+            <p class="mb-0">There are no logged setups for the selected vehicle and circuit combination.</p>
+        </div>
+    }
+    else if (_setups != null && _setups.Count > 0)
+    {
+        <div class="card shadow-sm border-0">
+            <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center">
+                <span>
+                    <strong>@_setups[0].CarName</strong> @@ <strong>@_setups[0].TrackName</strong>
+                </span>
+                <span class="badge bg-success">@_setups.Count setup(s) analyzed</span>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <thead class="table-secondary">
+                        <tr>
+                            <th>Rank</th>
+                            <th>Lap Time</th>
+                            <th>Delta</th>
+                            <th>Pressures (F / R)</th>
+                            <th>Aero (F / R)</th>
+                            <th>Notes</th>
+                            <th>Date</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @for (int i = 0; i < _setups.Count; i++)
+                        {
+                            var s = _setups[i];
+                            var rowClass = s.IsFastest ? "table-success" : "";
+
+                            <tr class="@rowClass">
+                                <td>
+                                    @if (s.IsFastest)
+                                    {
+                                        <span class="badge bg-success">P1 (Best)</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="badge bg-secondary">P@(i + 1)</span>
+                                    }
+                                </td>
+                                <td class="fw-bold font-monospace fs-5">
+                                    @s.FormattedLapTime
+                                </td>
+                                <td>
+                                    @if (s.IsFastest)
+                                    {
+                                        <span class="badge bg-success">@s.FormattedDelta</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="badge bg-danger">@s.FormattedDelta</span>
+                                    }
+                                </td>
+                                <td>
+                                    <span class="fw-semibold">@s.TirePressureFront.ToString("F1")</span> / 
+                                    <span class="fw-semibold">@s.TirePressureRear.ToString("F1")</span> <small class="text-muted">PSI</small>
+                                </td>
+                                <td>
+                                    <span class="badge bg-light text-dark border">Front: @s.AeroFront</span>
+                                    <span class="badge bg-light text-dark border">Rear: @s.AeroRear</span>
+                                </td>
+                                <td class="small text-muted" style="max-width: 250px;">
+                                    @(string.IsNullOrWhiteSpace(s.Notes) ? "-" : s.Notes)
+                                </td>
+                                <td class="small text-muted">
+                                    @s.CreatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm")
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    private List<CarDto>? _cars;
+    private List<TrackDto>? _tracks;
+    private List<SetupComparisonDto>? _setups;
+
+    private int _selectedCarId;
+    private int _selectedTrackId;
+
+    private bool _isComparing;
+    private bool _hasQueried;
+    private string? _errorMessage;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            var carsTask = Http.GetFromJsonAsync<List<CarDto>>("api/cars");
+            var tracksTask = Http.GetFromJsonAsync<List<TrackDto>>("api/tracks");
+
+            await Task.WhenAll(carsTask, tracksTask);
+
+            _cars = await carsTask;
+            _tracks = await tracksTask;
+        }
+        catch (Exception ex)
+        {
+            _errorMessage = $"Failed to load filter dependencies: {ex.Message}";
+        }
+    }
+
+    private async Task CompareSetupsAsync()
+    {
+        if (_selectedCarId == 0 || _selectedTrackId == 0) return;
+
+        _isComparing = true;
+        _errorMessage = null;
+
+        try
+        {
+            _setups = await Http.GetFromJsonAsync<List<SetupComparisonDto>>(
+                $"api/setups/compare?carId={_selectedCarId}&trackId={_selectedTrackId}");
+            _hasQueried = true;
+        }
+        catch (Exception ex)
+        {
+            _errorMessage = $"Failed to execute telemetry comparison: {ex.Message}";
+        }
+        finally
+        {
+            _isComparing = false;
+        }
+    }
+}

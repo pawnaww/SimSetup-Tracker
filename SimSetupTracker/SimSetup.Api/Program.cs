@@ -4,14 +4,32 @@ using SimSetup.Api.Data;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// Rejestracja kontrolerów API
-builder.Services.AddControllers();
+const string BlazorCorsPolicy = "AllowBlazorWasm";
 
-// Konfiguracja bazy danych SQLite z Entity Framework Core
+// 1. Configure CORS for Blazor WebAssembly frontend
+builder.Services.AddCors(options =>
+{
+    options.AddPolicy(BlazorCorsPolicy, policy =>
+    {
+        policy.WithOrigins(
+                "https://localhost:7199",
+                "http://localhost:5021",
+                "https://localhost:7001",
+                "http://localhost:5001",
+                "http://localhost:5100",
+                "https://localhost:7100"
+            )
+            .AllowAnyHeader()
+            .AllowAnyMethod();
+    });
+});
+
+// Controllers & EF Core SQLite
+builder.Services.AddControllers();
 builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseSqlite(builder.Configuration.GetConnectionString("DefaultConnection")));
 
-// Konfiguracja Swagger / OpenAPI dla dokumentacji żądań HTTP
+// Swagger / OpenAPI
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(options =>
 {
@@ -25,21 +43,23 @@ builder.Services.AddSwaggerGen(options =>
 
 var app = builder.Build();
 
-// Konfiguracja potoku HTTP
+// Pipeline configuration
 if (app.Environment.IsDevelopment())
 {
     app.UseSwagger();
     app.UseSwaggerUI(options =>
     {
         options.SwaggerEndpoint("/swagger/v1/swagger.json", "SimSetup Tracker API v1");
-        options.RoutePrefix = string.Empty; // Swagger dostępny bezpośrednio pod adresem głównym (root)
+        options.RoutePrefix = string.Empty;
     });
 }
 
 app.UseHttpsRedirection();
 
-app.UseAuthorization();
+// 2. Enable CORS before Authorization & MapControllers
+app.UseCors(BlazorCorsPolicy);
 
+app.UseAuthorization();
 app.MapControllers();
 
 app.Run();

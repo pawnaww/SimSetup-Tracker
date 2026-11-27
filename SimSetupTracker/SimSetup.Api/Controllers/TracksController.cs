@@ -17,6 +17,7 @@ public class TracksController(AppDbContext context, ILogger<TracksController> lo
     {
         var tracks = await context.Tracks
             .AsNoTracking()
+            .OrderBy(t => t.Name)
             .Select(t => new TrackDto
             {
                 Id = t.Id,

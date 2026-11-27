@@ -17,6 +17,9 @@ public class CarsController(AppDbContext context, ILogger<CarsController> logger
     {
         var cars = await context.Cars
             .AsNoTracking()
+            .OrderBy(c => c.Brand)
+            .ThenBy(c => c.Model)
+            .ThenBy(c => c.Year)
             .Select(c => new CarDto
             {
                 Id = c.Id,

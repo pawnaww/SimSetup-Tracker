@@ -1,3 +1,4 @@
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.OpenApi;
 using SimSetup.Api.Data;
@@ -11,23 +12,54 @@ builder.Services.AddCors(options =>
 {
     options.AddPolicy(BlazorCorsPolicy, policy =>
     {
-        policy.WithOrigins(
-                "https://localhost:7199",
-                "http://localhost:5021",
-                "https://localhost:7001",
-                "http://localhost:5001",
-                "http://localhost:5100",
-                "https://localhost:7100"
-            )
-            .AllowAnyHeader()
-            .AllowAnyMethod();
+        if (builder.Environment.IsDevelopment())
+        {
+            policy.SetIsOriginAllowed(origin =>
+                    Uri.TryCreate(origin, UriKind.Absolute, out var uri) && uri.IsLoopback)
+                .AllowAnyHeader()
+                .AllowAnyMethod();
+        }
+        else
+        {
+            policy.WithOrigins(
+                    "https://localhost:7090",
+                    "http://localhost:5058",
+                    "https://localhost:7199",
+                    "http://localhost:5021",
+                    "https://localhost:7001",
+                    "http://localhost:5001",
+                    "http://localhost:5100",
+                    "https://localhost:7100"
+                )
+                .AllowAnyHeader()
+                .AllowAnyMethod();
+        }
     });
 });
 
+// Resolve relative SQLite database path against ContentRootPath so working directory never splits the DB
+var rawConnectionString = builder.Configuration.GetConnectionString("DefaultConnection")
+                          ?? "Data Source=simsetuptracker.db";
+var sqliteCsb = new SqliteConnectionStringBuilder(rawConnectionString);
+if (!string.IsNullOrWhiteSpace(sqliteCsb.DataSource)
+    && !sqliteCsb.DataSource.Equals(":memory:", StringComparison.OrdinalIgnoreCase)
+    && !Path.IsPathRooted(sqliteCsb.DataSource))
+{
+    sqliteCsb.DataSource = Path.GetFullPath(Path.Combine(builder.Environment.ContentRootPath, sqliteCsb.DataSource));
+}
+
+var dbDirectory = Path.GetDirectoryName(sqliteCsb.DataSource);
+if (!string.IsNullOrEmpty(dbDirectory))
+{
+    Directory.CreateDirectory(dbDirectory);
+}
+
 // Controllers & EF Core SQLite
 builder.Services.AddControllers();
-builder.Services.AddDbContext<AppDbContext>(options =>
-    options.UseSqlite(builder.Configuration.GetConnectionString("DefaultConnection")));
+builder.Services.AddSingleton<SqliteConnectionInterceptor>();
+builder.Services.AddDbContext<AppDbContext>((sp, options) =>
+    options.UseSqlite(sqliteCsb.ConnectionString)
+        .AddInterceptors(sp.GetRequiredService<SqliteConnectionInterceptor>()));
 
 // Swagger / OpenAPI
 builder.Services.AddEndpointsApiExplorer();
@@ -61,5 +93,12 @@ app.UseCors(BlazorCorsPolicy);
 
 app.UseAuthorization();
 app.MapControllers();
+
+using (var scope = app.Services.CreateScope())
+{
+    var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+    var logger = scope.ServiceProvider.GetRequiredService<ILogger<Program>>();
+    await DbInitializer.InitializeAsync(db, logger);
+}
 
 app.Run();

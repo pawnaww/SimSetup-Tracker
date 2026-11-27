@@ -80,6 +80,9 @@ public class SetupsController(AppDbContext context, ILogger<SetupsController> lo
         if (!ModelState.IsValid)
             return BadRequest(ModelState);
 
+        if (dto.LapTime <= TimeSpan.Zero || dto.LapTime > TimeSpan.FromMinutes(60))
+            return BadRequest(new { message = "Lap time must be greater than 0 and at most 60 minutes." });
+
         var car = await context.Cars.FindAsync(dto.CarId);
         if (car == null)
             return BadRequest(new { message = $"Car with ID {dto.CarId} does not exist." });
@@ -132,6 +135,9 @@ public class SetupsController(AppDbContext context, ILogger<SetupsController> lo
         if (!ModelState.IsValid)
             return BadRequest(ModelState);
 
+        if (dto.LapTime <= TimeSpan.Zero || dto.LapTime > TimeSpan.FromMinutes(60))
+            return BadRequest(new { message = "Lap time must be greater than 0 and at most 60 minutes." });
+
         var setup = await context.Setups.FindAsync(id);
         if (setup == null)
             return NotFound(new { message = $"Setup with ID {id} was not found." });
@@ -172,13 +178,14 @@ public class SetupsController(AppDbContext context, ILogger<SetupsController> lo
     [ProducesResponseType(typeof(List<SetupComparisonDto>), StatusCodes.Status200OK)]
     public async Task<ActionResult<List<SetupComparisonDto>>> CompareSetups([FromQuery] int carId, [FromQuery] int trackId)
     {
-        var setups = await context.Setups
+        var setups = (await context.Setups
             .AsNoTracking()
             .Include(s => s.Car)
             .Include(s => s.Track)
             .Where(s => s.CarId == carId && s.TrackId == trackId)
+            .ToListAsync())
             .OrderBy(s => s.LapTime)
-            .ToListAsync();
+            .ToList();
 
         if (setups.Count == 0)
             return Ok(new List<SetupComparisonDto>());
